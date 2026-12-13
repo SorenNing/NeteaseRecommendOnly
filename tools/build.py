@@ -135,7 +135,7 @@ def build(arch, sdk):
     run('xcrun', '--sdk', 'iphoneos', 'clang', '-target', target, '-isysroot', sdk,
         '-O2', '-fobjc-arc', '-fblocks', '-Wall', '-Wextra', '-Werror',
         '-fvisibility=hidden', '-dynamiclib', ROOT / 'Sources' / (NAME + '.m'),
-        '-framework', 'Foundation', '-framework', 'UIKit',
+        '-framework', 'Foundation', '-framework', 'UIKit', '-framework', 'CoreGraphics',
         '-Wl,-install_name,' + install_name, '-Wl,-dead_strip', '-o', dylib)
     run('codesign', '--force', '--sign', '-', '--timestamp=none', dylib)
     dylib_data = dylib.read_bytes()

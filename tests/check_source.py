@@ -36,4 +36,6 @@ assert source.index('if (!valid || !onRecommendation') < source.index('view.hidd
 assert "if (![bundleID isEqualToString:kNROTargetBundle]) return;" in source
 assert "choices=('roothide', 'rootless', 'both')" in build_script
 assert "'arm64e'" in build_script and "'arm64'" in build_script
+for framework in ('Foundation', 'UIKit', 'CoreGraphics'):
+    assert f"'-framework', '{framework}'" in build_script, f'Missing framework: {framework}'
 print('SOURCE_GUARDS_OK; no binary build or runtime test performed')
