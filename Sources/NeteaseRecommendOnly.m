@@ -12,7 +12,20 @@ static IMP gNROOriginalLayout = NULL;
 static IMP gNROOriginalSelect = NULL;
 static BOOL gNROLayoutHookInstalled = NO;
 static BOOL gNROSelectHookInstalled = NO;
-static const void *kNROInitialSelectionKey = &kNROInitialSelectionKey;
+static char kNROInitialSelectionKey, kNROHiddenCodesKey, kNROOwnedPanKey, kNROOwnedHiddenKey;
+
+// Only restore properties this plugin changed, never enable a native-disabled pan.
+static void NROSetPanLocked(UIScrollView *scroll, BOOL lock) {
+    if (!scroll) return;
+    UIPanGestureRecognizer *pan = scroll.panGestureRecognizer;
+    if (lock && pan.enabled && !scroll.isDragging && !scroll.isDecelerating) {
+        objc_setAssociatedObject(pan, &kNROOwnedPanKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        pan.enabled = NO;
+    } else if (!lock && objc_getAssociatedObject(pan, &kNROOwnedPanKey)) {
+        objc_setAssociatedObject(pan, &kNROOwnedPanKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        pan.enabled = YES;
+    }
+}
 
 static id NROObject0(id target, const char *selectorName) {
     if (!target || !selectorName) return nil;
@@ -76,9 +89,6 @@ static IMP NROInstallInstanceHook(Class cls, SEL selector, IMP replacement) {
 }
 
 static NSString *NROTabKeyForView(id itemView) {
-    NSString *directKey = NROObject0(itemView, "key");
-    if ([directKey isKindOfClass:[NSString class]]) return directKey;
-
     id item = NROObject0(itemView, "item");
     NSString *modelKey = NROObject0(item, "key");
     if ([modelKey isKindOfClass:[NSString class]]) return modelKey;
@@ -96,91 +106,105 @@ static UIScrollView *NROTabStripScrollView(id bar) {
     return [candidate isKindOfClass:[UIScrollView class]] ? (UIScrollView *)candidate : nil;
 }
 
-static BOOL NRODisableOnlyHorizontalPaging(id controller) {
+static UIScrollView *NROHomePager(id controller) {
     id pagingController = NROObject0(controller, "scrollableViewController");
     id candidate = NROObject0(pagingController, "containerScrollView");
-    if (![candidate isKindOfClass:[UIScrollView class]]) return NO;
+    return [candidate isKindOfClass:[UIScrollView class]] ? candidate : nil;
+}
 
-    UIScrollView *scrollView = (UIScrollView *)candidate;
-    CGFloat width = CGRectGetWidth(scrollView.bounds);
-    if (width <= 1.0 || !scrollView.pagingEnabled) return NO;
-    if (scrollView.contentSize.width < width * 1.5 || !scrollView.scrollEnabled) return NO;
-
-    scrollView.scrollEnabled = NO;
-    return YES;
+static void NRORestoreTab(UIView *view) {
+    if (objc_getAssociatedObject(view, &kNROOwnedHiddenKey)) {
+        objc_setAssociatedObject(view, &kNROOwnedHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        view.hidden = NO;
+    }
 }
 
 static void NROApplyRecommendationOnly(id controller, id suppliedBar) {
-    if (!controller || !gNROSelectHookInstalled ||
+    if (!controller || !gNROSelectHookInstalled || !suppliedBar ||
         ![controller isKindOfClass:NSClassFromString(@"NMCombineHomeViewController")]) return;
-
     id bar = NROObject0(controller, "scrollableTabView");
-    if (!bar || (suppliedBar && suppliedBar != bar)) return;
+    if (bar != suppliedBar || ![bar isKindOfClass:NSClassFromString(@"NMHomeTabbarView")]) return;
 
     id rawViews = NROObject0(bar, "itemViews");
-    if (![rawViews isKindOfClass:[NSArray class]]) return;
-    NSArray *itemViews = (NSArray *)rawViews;
-
-    UIView *firstView = nil;
+    NSArray<UIView *> *itemViews = [rawViews isKindOfClass:[NSArray class]] ? [rawViews copy] : @[];
+    UIScrollView *strip = NROTabStripScrollView(bar);
+    UIScrollView *pager = NROHomePager(controller);
     UIView *recommendView = nil;
-    for (id candidate in itemViews) {
-        if (![candidate isKindOfClass:[UIView class]]) continue;
-        UIView *view = (UIView *)candidate;
-        if (!firstView) firstView = view;
-        NSString *key = NROTabKeyForView(candidate);
-        if ([key isEqualToString:kNRORecommendKey]) recommendView = view;
+    NSMutableSet<NSString *> *hidden = [NSMutableSet set];
+    BOOL valid = itemViews.count > 1 && strip && strip != pager;
+    Class itemClass = objc_getClass("NMHomeTabbarItemView");
+    for (UIView *view in itemViews) {
+        if (!itemClass || ![view isKindOfClass:itemClass] || view.superview != strip) {
+            valid = NO;
+            break;
+        }
+        NSString *key = NROTabKeyForView(view);
+        if (key.length == 0) { valid = NO; break; }
+        if ([key isEqualToString:kNRORecommendKey]) {
+            if (recommendView) { valid = NO; break; }
+            recommendView = view;
+        } else {
+            [hidden addObject:key];
+        }
     }
-    if (!recommendView) return;
 
+    NSString *current = NROObject0(controller, "nm_selectedHomeTabCode");
+    id selected = NROObject0(bar, "selectedItemKey");
+    BOOL onRecommendation = [kNRORecommendKey isEqual:current];
+    CGFloat width = CGRectGetWidth(strip.bounds);
+    CGFloat tabWidth = CGRectGetWidth(recommendView.bounds);
+    valid = valid && recommendView && tabWidth > 0 && width >= tabWidth;
+    if (!valid || !onRecommendation || ![kNRORecommendKey isEqual:selected]) {
+        // Fail open during initial loading, model replacement, or a failed selection.
+        objc_setAssociatedObject(controller, &kNROHiddenCodesKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        NROSetPanLocked(strip, NO);
+        NROSetPanLocked(pager, NO);
+        for (UIView *view in itemViews) {
+            if ([view isKindOfClass:[UIView class]]) NRORestoreTab(view);
+        }
+        if (valid && !onRecommendation && current && [hidden containsObject:current] &&
+            !pager.isDragging && !pager.isDecelerating &&
+            !objc_getAssociatedObject(recommendView, &kNROInitialSelectionKey)) {
+            objc_setAssociatedObject(recommendView, &kNROInitialSelectionKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            NROSelectRecommendIfSupported(controller);
+            // The native call can synchronously recreate every item. Reacquire on the next turn.
+            __weak id weakController = controller;
+            __weak id weakBar = bar;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NROApplyRecommendationOnly(weakController, weakBar);
+            });
+        }
+        return;
+    }
+
+    if (pager.isDragging || pager.isDecelerating || strip.isDragging || strip.isDecelerating) return;
+    objc_setAssociatedObject(controller, &kNROHiddenCodesKey, hidden, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    NRORestoreTab(recommendView);
     BOOL changed = NO;
-    if (!objc_getAssociatedObject(controller, kNROInitialSelectionKey)) {
-        objc_setAssociatedObject(controller, kNROInitialSelectionKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        NROSelectRecommendIfSupported(controller);
-        changed = YES;
-    }
-
-    CGRect firstFrame = firstView ? firstView.frame : recommendView.frame;
-    for (id candidate in itemViews) {
-        if (![candidate isKindOfClass:[UIView class]]) continue;
-        UIView *view = (UIView *)candidate;
+    CGRect frame = recommendView.frame;
+    CGFloat x = CGRectGetMinX(itemViews.firstObject.frame);
+    for (UIView *view in itemViews) {
         BOOL keep = (view == recommendView);
-        if (view.hidden != !keep) {
+        if (!keep && !view.hidden) {
+            objc_setAssociatedObject(view, &kNROOwnedHiddenKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             view.hidden = !keep;
             changed = YES;
         }
-        if (view.accessibilityElementsHidden != !keep) {
-            view.accessibilityElementsHidden = !keep;
-            changed = YES;
-        }
-        if (keep && (!firstView || firstView.superview == view.superview)) {
-            CGRect frame = view.frame;
-            if (isfinite(firstFrame.origin.x) && fabs(frame.origin.x - firstFrame.origin.x) > 0.5) {
-                frame.origin.x = firstFrame.origin.x;
-                view.frame = frame;
-                changed = YES;
-            }
-        }
     }
-
-    UIScrollView *tabScrollView = NROTabStripScrollView(bar);
-    if (tabScrollView) {
-        CGPoint offset = tabScrollView.contentOffset;
-        if (fabs(offset.x) > 0.5) {
-            [tabScrollView setContentOffset:CGPointMake(0.0, offset.y) animated:NO];
-            changed = YES;
-        }
-        CGFloat viewportWidth = CGRectGetWidth(tabScrollView.bounds);
-        if (viewportWidth > 1.0 && tabScrollView.contentSize.width > viewportWidth) {
-            tabScrollView.contentSize = CGSizeMake(viewportWidth, tabScrollView.contentSize.height);
-            changed = YES;
-        }
-        if (tabScrollView.scrollEnabled) {
-            tabScrollView.scrollEnabled = NO;
-            changed = YES;
-        }
+    NROSetPanLocked(strip, YES);
+    if (pager.isPagingEnabled) NROSetPanLocked(pager, YES);
+    // Preserve native content sizes and page mappings; only compact the rendered row.
+    CGFloat leading = -strip.adjustedContentInset.left;
+    if (fabs(strip.contentOffset.x - leading) > 0.5) {
+        [strip setContentOffset:CGPointMake(leading, strip.contentOffset.y) animated:NO];
+        changed = YES;
     }
-
-    changed |= NRODisableOnlyHorizontalPaging(controller);
+    x = MAX(0, MIN(x, width - tabWidth));
+    if (isfinite(x) && fabs(frame.origin.x - x) > 0.5) {
+        frame.origin.x = x;
+        recommendView.frame = frame;
+        changed = YES;
+    }
     SEL refreshSelector = sel_registerName("refreshScrollIndicatorFrameAnimated:");
     if (changed && [bar respondsToSelector:refreshSelector]) {
         ((void (*)(id, SEL, BOOL))objc_msgSend)(bar, refreshSelector, NO);
@@ -202,7 +226,8 @@ static void NROHomeTabbarDidFinishItemLayout(id self, SEL command, id bar) {
 }
 
 static void NROScrollToTabWithTabCode(id self, SEL command, id code, BOOL animated) {
-    if (![code isKindOfClass:[NSString class]] || ![code isEqualToString:kNRORecommendKey]) return;
+    NSSet *hidden = objc_getAssociatedObject(self, &kNROHiddenCodesKey);
+    if ([code isKindOfClass:[NSString class]] && [hidden containsObject:code]) return;
     if (gNROOriginalSelect) {
         ((void (*)(id, SEL, id, BOOL))gNROOriginalSelect)(self, command, code, animated);
     }

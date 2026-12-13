@@ -27,6 +27,12 @@ assert 'searchButtonClicked' not in source
 assert 'removeFromSuperview' not in source
 assert 'scrollableTabItemList' not in source and 'NMCombineHomeTopTabStorage' not in source
 assert 'view.hidden = !keep' in source
+assert 'nm_selectedHomeTabCode' in source and 'selectedItemKey' in source
+assert 'if (!valid || !onRecommendation' in source
+assert '[hidden containsObject:code]' in source
+assert 'NROSetPanLocked(pager, NO)' in source and 'NRORestoreTab' in source
+assert 'scrollEnabled = NO' not in source and 'contentSize =' not in source
+assert source.index('if (!valid || !onRecommendation') < source.index('view.hidden = !keep')
 assert "if (![bundleID isEqualToString:kNROTargetBundle]) return;" in source
 assert "choices=('roothide', 'rootless', 'both')" in build_script
 assert "'arm64e'" in build_script and "'arm64'" in build_script
