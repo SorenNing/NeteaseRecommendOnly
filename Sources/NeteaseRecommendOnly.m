@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <math.h>
@@ -88,6 +89,11 @@ static IMP NROInstallInstanceHook(Class cls, SEL selector, IMP replacement) {
     return original;
 }
 
+#include "NROPlayer.inc"
+#include "NROHomePane.inc"
+#include "NROTopPromo.inc"
+#include "NROSettings.inc"
+
 static NSString *NROTabKeyForView(id itemView) {
     id item = NROObject0(itemView, "item");
     NSString *modelKey = NROObject0(item, "key");
@@ -119,7 +125,31 @@ static void NRORestoreTab(UIView *view) {
     }
 }
 
-static void NROApplyRecommendationOnly(id controller, id suppliedBar) {
+static char kNROApplying, kNROPending;
+static void NROApplyRecommendationOnly(id controller, id suppliedBar, BOOL settled);
+
+static void NROUpdate(id controller, id bar, BOOL settled) {
+    if (!controller || !bar || objc_getAssociatedObject(bar, &kNROApplying)) return;
+    objc_setAssociatedObject(bar, &kNROApplying, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [UIView performWithoutAnimation:^{
+        NROApplyRecommendationOnly(controller, bar, settled);
+    }];
+    objc_setAssociatedObject(bar, &kNROApplying, nil, OBJC_ASSOCIATION_ASSIGN);
+}
+
+static void NRORecheck(id controller, id bar) {
+    if (!bar || objc_getAssociatedObject(bar, &kNROPending)) return;
+    objc_setAssociatedObject(bar, &kNROPending, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak id weakController = controller, weakBar = bar;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        id liveBar = weakBar;
+        if (!liveBar || !objc_getAssociatedObject(liveBar, &kNROPending)) return;
+        objc_setAssociatedObject(liveBar, &kNROPending, nil, OBJC_ASSOCIATION_ASSIGN);
+        NROUpdate(weakController, liveBar, YES);
+    });
+}
+
+static void NROApplyRecommendationOnly(id controller, id suppliedBar, BOOL settled) {
     if (!controller || !gNROSelectHookInstalled || !suppliedBar ||
         ![controller isKindOfClass:NSClassFromString(@"NMCombineHomeViewController")]) return;
     id bar = NROObject0(controller, "scrollableTabView");
@@ -155,7 +185,13 @@ static void NROApplyRecommendationOnly(id controller, id suppliedBar) {
     CGFloat tabWidth = CGRectGetWidth(recommendView.bounds);
     valid = valid && recommendView && tabWidth > 0 && width >= tabWidth;
     if (!valid || !onRecommendation || ![kNRORecommendKey isEqual:selected]) {
+        if (!settled) {
+            // Preserve a compact row across a transient selection reset.
+            NRORecheck(controller, bar);
+            return;
+        }
         // Fail open during initial loading, model replacement, or a failed selection.
+        NROLayoutSettings(controller, bar, nil, NO);
         objc_setAssociatedObject(controller, &kNROHiddenCodesKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
         NROSetPanLocked(strip, NO);
         NROSetPanLocked(pager, NO);
@@ -167,12 +203,7 @@ static void NROApplyRecommendationOnly(id controller, id suppliedBar) {
             !objc_getAssociatedObject(recommendView, &kNROInitialSelectionKey)) {
             objc_setAssociatedObject(recommendView, &kNROInitialSelectionKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             NROSelectRecommendIfSupported(controller);
-            // The native call can synchronously recreate every item. Reacquire on the next turn.
-            __weak id weakController = controller;
-            __weak id weakBar = bar;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                NROApplyRecommendationOnly(weakController, weakBar);
-            });
+            NRORecheck(controller, bar);
         }
         return;
     }
@@ -205,6 +236,7 @@ static void NROApplyRecommendationOnly(id controller, id suppliedBar) {
         recommendView.frame = frame;
         changed = YES;
     }
+    NROLayoutSettings(controller, bar, recommendView, YES);
     SEL refreshSelector = sel_registerName("refreshScrollIndicatorFrameAnimated:");
     if (changed && [bar respondsToSelector:refreshSelector]) {
         ((void (*)(id, SEL, BOOL))objc_msgSend)(bar, refreshSelector, NO);
@@ -216,13 +248,12 @@ static void NROHomeTabbarDidFinishItemLayout(id self, SEL command, id bar) {
         ((void (*)(id, SEL, id))gNROOriginalLayout)(self, command, bar);
     }
 
-    __weak id weakSelf = self;
-    __weak id weakBar = bar;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        id strongSelf = weakSelf;
-        id strongBar = weakBar;
-        if (strongSelf) NROApplyRecommendationOnly(strongSelf, strongBar);
-    });
+    if ([NSThread isMainThread]) {
+        NROUpdate(self, bar, NO);
+        return;
+    }
+    __weak id weakSelf = self, weakBar = bar;
+    dispatch_async(dispatch_get_main_queue(), ^{ NROUpdate(weakSelf, weakBar, NO); });
 }
 
 static void NROScrollToTabWithTabCode(id self, SEL command, id code, BOOL animated) {
@@ -234,6 +265,11 @@ static void NROScrollToTabWithTabCode(id self, SEL command, id code, BOOL animat
 }
 
 static BOOL NROInstallHooks(void) {
+    if (![NSThread isMainThread]) return NO;
+    NROInstallPlayerHooks();
+    NROInstallHomePaneHooks();
+    NROInstallTopPromoHooks();
+    NROInstallSettingsHooks();
     if (gNROLayoutHookInstalled && gNROSelectHookInstalled) return YES;
     Class cls = objc_getClass("NMCombineHomeViewController");
     if (!cls) return NO;
@@ -261,7 +297,8 @@ __attribute__((constructor)) static void NROInitialize(void) {
     @autoreleasepool {
         NSString *bundleID = NSBundle.mainBundle.bundleIdentifier;
         if (![bundleID isEqualToString:kNROTargetBundle]) return;
-        dispatch_async(dispatch_get_main_queue(), ^{ NROInstallHooks(); });
+        if ([NSThread isMainThread]) NROInstallHooks();
+        else dispatch_async(dispatch_get_main_queue(), ^{ NROInstallHooks(); });
         if (!gNROBundleObserver) {
             gNROBundleObserver = [[NSNotificationCenter defaultCenter]
                 addObserverForName:NSBundleDidLoadNotification

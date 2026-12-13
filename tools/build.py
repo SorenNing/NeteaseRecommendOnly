@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PKG = 'com.ning.neteaserecommendonly'
-VERSION = '0.1.0'
+VERSION = '0.1.1'
 NAME = 'NeteaseRecommendOnly'
 MIN_IOS = '15.0'
 DYNAMIC = 'Library/MobileSubstrate/DynamicLibraries'
@@ -135,7 +135,7 @@ def build(arch, sdk):
     run('xcrun', '--sdk', 'iphoneos', 'clang', '-target', target, '-isysroot', sdk,
         '-O2', '-fobjc-arc', '-fblocks', '-Wall', '-Wextra', '-Werror',
         '-fvisibility=hidden', '-dynamiclib', ROOT / 'Sources' / (NAME + '.m'),
-        '-framework', 'Foundation', '-framework', 'UIKit', '-framework', 'CoreGraphics',
+        '-framework', 'Foundation', '-framework', 'UIKit', '-framework', 'CoreGraphics', '-framework', 'QuartzCore',
         '-Wl,-install_name,' + install_name, '-Wl,-dead_strip', '-o', dylib)
     run('codesign', '--force', '--sign', '-', '--timestamp=none', dylib)
     dylib_data = dylib.read_bytes()

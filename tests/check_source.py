@@ -5,6 +5,11 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / 'Sources/NeteaseRecommendOnly.m').read_text()
+modules = ('NROPlayer.inc', 'NROHomePane.inc', 'NROTopPromo.inc', 'NROSettings.inc')
+for name in modules:
+    include = f'#include "{name}"'
+    assert source.count(include) == 1, name
+    source = source.replace(include, (ROOT / 'Sources' / name).read_text())
 control = (ROOT / 'control').read_text()
 filter_plist = plistlib.loads((ROOT / 'Resources/NeteaseRecommendOnly.plist').read_bytes())
 workflow = (ROOT / '.github/workflows/build.yml').read_text()
@@ -24,7 +29,8 @@ assert 'scrollToTabWithTabCode:animated:' in source
 assert 'scrollableViewController' in source and 'containerScrollView' in source
 assert 'NROTabStripScrollView' in source and 'refreshScrollIndicatorFrameAnimated:' in source
 assert 'searchButtonClicked' not in source
-assert 'removeFromSuperview' not in source
+assert '[pane removeFromSuperview]' in source  # only the plugin's own wrapper is detached
+assert '[feed removeFromSuperview]' not in source and '[bar removeFromSuperview]' not in source
 assert 'scrollableTabItemList' not in source and 'NMCombineHomeTopTabStorage' not in source
 assert 'view.hidden = !keep' in source
 assert 'nm_selectedHomeTabCode' in source and 'selectedItemKey' in source
@@ -36,6 +42,19 @@ assert source.index('if (!valid || !onRecommendation') < source.index('view.hidd
 assert "if (![bundleID isEqualToString:kNROTargetBundle]) return;" in source
 assert "choices=('roothide', 'rootless', 'both')" in build_script
 assert "'arm64e'" in build_script and "'arm64'" in build_script
-for framework in ('Foundation', 'UIKit', 'CoreGraphics'):
+for framework in ('Foundation', 'UIKit', 'CoreGraphics', 'QuartzCore'):
     assert f"'-framework', '{framework}'" in build_script, f'Missing framework: {framework}'
+assert 'NROUpdate(self, bar, NO);' in source
+assert 'performWithoutAnimation:' in source and 'kNROApplying' in source
+assert source.index('if (!settled)') < source.index('NRORestoreTab(view);')
+assert 'Version: 0.1.1' in control and "VERSION = '0.1.1'" in build_script
+for fn in set(re.findall(r'\b(NRO[A-Z][a-z]\w*)\(', source)):
+    assert re.match(r'^(?:__attribute__\(\(constructor\)\) )?static ', source[:source.index(fn+'(')].split('\n')[-1]), fn
+for required in ('NROFirstCards', 'NMMineTabViewController', 'ne_router_instanceBuild:',
+                 'NROHasHomeSettings', 'orpheus://nm/account/settings',
+                 'NMArkHomeSecFloorView', 'refreshGRActivityIfNeeded',
+                 'NMTabBarPlayingMediaFloatingView', 'overlayViewForBar:', '0.80, dx'):
+    assert required in source, required
+assert 'setBlocks:' not in source  # do not mutate shared response models
+assert 'bar.transform =' not in source and 'bar.bounds =' not in source
 print('SOURCE_GUARDS_OK; no binary build or runtime test performed')
