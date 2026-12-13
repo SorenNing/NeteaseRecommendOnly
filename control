@@ -1,0 +1,9 @@
+Package: com.ning.neteaserecommendonly
+Name: NeteaseRecommendOnly
+Version: 0.1.0
+Architecture: iphoneos-arm64e
+Description: 网易云音乐首页仅保留推荐标签和搜索入口。
+Maintainer: Ning
+Author: Ning
+Section: Tweaks
+Depends: firmware (>= 15.0), mobilesubstrate

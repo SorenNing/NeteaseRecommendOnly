@@ -1,0 +1,33 @@
+name: Build NeteaseRecommendOnly
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: Package variants
+        type: choice
+        default: both
+        options:
+          - both
+          - roothide
+          - rootless
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify source guards
+        run: python3 tests/check_source.py
+      - name: Check Xcode SDK
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Build and audit packages
+        run: python3 tools/build.py --targets "${{ inputs.targets }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NeteaseRecommendOnly-${{ inputs.targets }}
+          path: dist/*.deb
+          if-no-files-found: error
