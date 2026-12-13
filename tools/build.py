@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PKG = 'com.ning.neteaserecommendonly'
-VERSION = '0.1.1'
+VERSION = '0.1.2'
 NAME = 'NeteaseRecommendOnly'
 MIN_IOS = '15.0'
 DYNAMIC = 'Library/MobileSubstrate/DynamicLibraries'

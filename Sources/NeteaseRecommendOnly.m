@@ -90,7 +90,7 @@ static IMP NROInstallInstanceHook(Class cls, SEL selector, IMP replacement) {
 }
 
 #include "NROPlayer.inc"
-#include "NROHomePane.inc"
+#include "NROFirstRow.inc"
 #include "NROTopPromo.inc"
 #include "NROSettings.inc"
 
@@ -267,7 +267,7 @@ static void NROScrollToTabWithTabCode(id self, SEL command, id code, BOOL animat
 static BOOL NROInstallHooks(void) {
     if (![NSThread isMainThread]) return NO;
     NROInstallPlayerHooks();
-    NROInstallHomePaneHooks();
+    NROInstallFirstRowHooks();
     NROInstallTopPromoHooks();
     NROInstallSettingsHooks();
     if (gNROLayoutHookInstalled && gNROSelectHookInstalled) return YES;

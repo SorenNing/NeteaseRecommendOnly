@@ -5,7 +5,8 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / 'Sources/NeteaseRecommendOnly.m').read_text()
-modules = ('NROPlayer.inc', 'NROHomePane.inc', 'NROTopPromo.inc', 'NROSettings.inc')
+modules = ('NROPlayer.inc', 'NROFirstRow.inc', 'NROTopPromo.inc', 'NROSettings.inc')
+assert not (ROOT / 'Sources/NROHomePane.inc').exists()
 for name in modules:
     include = f'#include "{name}"'
     assert source.count(include) == 1, name
@@ -29,8 +30,15 @@ assert 'scrollToTabWithTabCode:animated:' in source
 assert 'scrollableViewController' in source and 'containerScrollView' in source
 assert 'NROTabStripScrollView' in source and 'refreshScrollIndicatorFrameAnimated:' in source
 assert 'searchButtonClicked' not in source
-assert '[pane removeFromSuperview]' in source  # only the plugin's own wrapper is detached
-assert '[feed removeFromSuperview]' not in source and '[bar removeFromSuperview]' not in source
+for forbidden in ('NROHomePane', 'NRORefreshHomePane', 'NMMineTab', 'ne_router_instanceBuild:',
+                  'addChildViewController:', 'removeFromParentViewController', 'didMoveToParentViewController:',
+                  'insertSubview:', 'observeValueForKeyPath:', 'removeFromSuperview'):
+    assert forbidden not in source, f'Unexpected view embedding or reparenting: {forbidden}'
+first_row = (ROOT / 'Sources' / 'NROFirstRow.inc').read_text()
+for forbidden in ('addSubview:', 'addGestureRecognizer:', 'contentInset =', 'setDelegate:', 'dispatch_after('):
+    assert forbidden not in first_row, forbidden
+assert 'feed.layer.mask != mask' in first_row and 'if (mask && feed.layer.mask == mask)' in first_row
+assert 'NROUpdateBelowFirstRow(feed, bottom)' in first_row
 assert 'scrollableTabItemList' not in source and 'NMCombineHomeTopTabStorage' not in source
 assert 'view.hidden = !keep' in source
 assert 'nm_selectedHomeTabCode' in source and 'selectedItemKey' in source
@@ -47,10 +55,10 @@ for framework in ('Foundation', 'UIKit', 'CoreGraphics', 'QuartzCore'):
 assert 'NROUpdate(self, bar, NO);' in source
 assert 'performWithoutAnimation:' in source and 'kNROApplying' in source
 assert source.index('if (!settled)') < source.index('NRORestoreTab(view);')
-assert 'Version: 0.1.1' in control and "VERSION = '0.1.1'" in build_script
+assert 'Version: 0.1.2\n' in control and "VERSION = '0.1.2'" in build_script
 for fn in set(re.findall(r'\b(NRO[A-Z][a-z]\w*)\(', source)):
     assert re.match(r'^(?:__attribute__\(\(constructor\)\) )?static ', source[:source.index(fn+'(')].split('\n')[-1]), fn
-for required in ('NROFirstCards', 'NMMineTabViewController', 'ne_router_instanceBuild:',
+for required in ('NROFirstCards', 'NROInstallFirstRowHooks',
                  'NROHasHomeSettings', 'orpheus://nm/account/settings',
                  'NMArkHomeSecFloorView', 'refreshGRActivityIfNeeded',
                  'NMTabBarPlayingMediaFloatingView', 'overlayViewForBar:', '0.80, dx'):

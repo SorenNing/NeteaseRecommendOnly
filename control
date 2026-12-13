@@ -1,8 +1,8 @@
 Package: com.ning.neteaserecommendonly
 Name: NeteaseRecommendOnly
-Version: 0.1.1
+Version: 0.1.2
 Architecture: iphoneos-arm64e
-Description: 精简网易云推荐页、接入我的主页并缩小迷你播放条。
+Description: 精简网易云推荐页并缩小迷你播放条，保留原生我的入口。
 Maintainer: Ning
 Author: Ning
 Section: Tweaks
